@@ -55,6 +55,12 @@ ReallyCache\Engine::boot( $reallycache_config, __DIR__ )->maybe_serve();
  * output buffering starts on a cache miss, so the rendered page can be stored.
  */
 function wp_cache_postload() {
+	// The drop-in may have stopped early (WP_INSTALLING on upgrade.php, no config): nothing was loaded, nothing to buffer.
+	// PHP defines this function even when the file returns above, and WordPress calls it, so without this check
+	// wp-admin/upgrade.php crashed with "Class ReallyCache\Engine not found" (stu-tlv.co.il, 24/12/2026).
+	if ( ! class_exists( 'ReallyCache\\Engine', false ) ) {
+		return;
+	}
 	$engine = ReallyCache\Engine::instance();
 	if ( $engine ) {
 		$engine->start_buffer();
