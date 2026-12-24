@@ -22,12 +22,33 @@ class WooCommerce {
 
 		add_action( 'admin_init', [ $this, 'sync_excluded_paths' ] );
 
-		add_action( 'woocommerce_loaded', function () {
+		$listen = function () {
+			// Stock quantity changes (orders, manual edits, ERP syncs).
 			add_action( 'woocommerce_product_set_stock', [ $this, 'on_stock_change' ] );
 			add_action( 'woocommerce_variation_set_stock', [ $this, 'on_stock_change' ] );
+			// Stock STATUS changes (in-stock ↔ out-of-stock). The variation
+			// one is the "size S sold out" case: an ERP sync or a manual
+			// "out of stock" flips only the status, firing neither set_stock
+			// hook — the exact gap that left product pages showing a size as
+			// available while add-to-cart rejected it as sold out.
 			add_action( 'woocommerce_product_set_stock_status', [ $this, 'on_stock_status_change' ], 10, 3 );
+			add_action( 'woocommerce_variation_set_stock_status', [ $this, 'on_stock_status_change' ], 10, 3 );
+			// Belt-and-suspenders: every product in an order whose stock was
+			// reduced (purchase) or restored (cancel/refund) is purged once,
+			// even if a store's stock path skips the per-product hooks above.
+			add_action( 'woocommerce_reduce_order_stock', [ $this, 'on_order_stock' ] );
+			add_action( 'woocommerce_restore_order_stock', [ $this, 'on_order_stock' ] );
 			add_action( 'woocommerce_update_product', [ $this, 'on_product_update' ] );
-		} );
+		};
+
+		// WooCommerce fires woocommerce_loaded on plugins_loaded at priority -1,
+		// before this class is built (priority 10). Waiting for it then means
+		// never listening at all, so register right away when it already ran.
+		if ( did_action( 'woocommerce_loaded' ) ) {
+			$listen();
+		} else {
+			add_action( 'woocommerce_loaded', $listen );
+		}
 	}
 
 	/**
@@ -74,7 +95,34 @@ class WooCommerce {
 	}
 
 	public function on_stock_status_change( $product_id, $status, $product ) {
-		$this->purge_product( (int) $product_id );
+		// For a variation the id is the variation's, which has no page of
+		// its own — the parent product page is what carries its stock.
+		$parent = ( $product instanceof \WC_Product && $product->is_type( 'variation' ) )
+			? $product->get_parent_id()
+			: (int) $product_id;
+
+		$this->purge_product( $parent );
+	}
+
+	/** @param \WC_Order|int $order */
+	public function on_order_stock( $order ) {
+		if ( ! $order instanceof \WC_Order ) {
+			$order = function_exists( 'wc_get_order' ) ? wc_get_order( $order ) : null;
+		}
+		if ( ! $order instanceof \WC_Order ) {
+			return;
+		}
+
+		$seen = [];
+		foreach ( $order->get_items() as $item ) {
+			// get_product_id() is the PARENT id for a variation line — the
+			// product page to refresh.
+			$product_id = method_exists( $item, 'get_product_id' ) ? (int) $item->get_product_id() : 0;
+			if ( $product_id && empty( $seen[ $product_id ] ) ) {
+				$seen[ $product_id ] = true;
+				$this->purge_product( $product_id );
+			}
+		}
 	}
 
 	public function on_product_update( $product_id ) {

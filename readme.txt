@@ -3,7 +3,7 @@ Contributors: mvn
 Requires at least: 5.9
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.8.13
+Stable tag: 0.8.14
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Tags: cache, performance, speed, page cache
@@ -37,6 +37,10 @@ Yes, out of the box. Cart, checkout and account pages are never cached, visitors
 Use Development Mode on the ReallyCache screen — it pauses caching for an hour or a day and turns itself back on.
 
 == Changelog ==
+
+= 0.8.14 =
+* Fix: product pages are now refreshed when stock changes. The WooCommerce listeners waited for an event that had already fired, so they were never registered and a page could keep showing an old stock state until its cache expired.
+* Fix: a variation that goes in or out of stock (stock status only, without a quantity change) refreshes its product page, and so does every product of an order whose stock was reduced or restored.
 
 = 0.8.13 =
 * Fix: wp-admin/upgrade.php (the "Database Update Required" screen) no longer crashes with "Class ReallyCache\Engine not found". The drop-in skips itself while WordPress is installing or upgrading, and wp_cache_postload() now returns when the engine was never loaded.
