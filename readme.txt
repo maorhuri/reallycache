@@ -3,7 +3,7 @@ Contributors: mvn
 Requires at least: 5.9
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.8.12
+Stable tag: 0.8.13
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Tags: cache, performance, speed, page cache
@@ -37,6 +37,9 @@ Yes, out of the box. Cart, checkout and account pages are never cached, visitors
 Use Development Mode on the ReallyCache screen — it pauses caching for an hour or a day and turns itself back on.
 
 == Changelog ==
+
+= 0.8.13 =
+* Fix: wp-admin/upgrade.php (the "Database Update Required" screen) no longer crashes with "Class ReallyCache\Engine not found". The drop-in skips itself while WordPress is installing or upgrading, and wp_cache_postload() now returns when the engine was never loaded.
 
 = 0.6.0 =
 * Security hardening across the board, following a full internal audit: Redis values are now HMAC-signed (a neighbor on shared Redis can no longer plant or forge entries) with an unguessable per-site key prefix; arbitrary Host headers and non-default ports are refused as cache keys; tracking parameters are stripped from the request before WordPress renders (cache-poisoning guard); responses that set cookies or declare Cache-Control private/no-store are never cached; security headers (CSP, HSTS, X-Frame-Options…) are captured at store time and replayed on cache hits; wp-config.php editing is now atomic and only ever touches a plain boolean literal; WebP conversion validates image content before decoding, runs Imagick with an explicit coder and resource limits, and skips images of non-public content; background workers use atomic locks, follow no redirects and only fetch same-host URLs.
