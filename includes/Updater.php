@@ -29,6 +29,10 @@ class Updater {
 		// updates and a manually replaced folder (git pull): refresh the
 		// advanced-cache drop-in and purge, since rewriters may differ.
 		add_action( 'admin_init', [ __CLASS__, 'maybe_migrate' ], 5 );
+		// An automatic update runs from cron, where nobody opens wp-admin afterwards.
+		if ( wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+			add_action( 'init', [ __CLASS__, 'maybe_migrate' ], 5 );
+		}
 	}
 
 	private static function token() {
@@ -52,8 +56,14 @@ class Updater {
 			$headers['Authorization'] = 'Bearer ' . self::token();
 		}
 
+		// The API allows 60 unauthenticated requests an hour per IP, and on a
+		// server with many sites most of them were refused and never saw an
+		// update. The raw file and the codeload ZIP are not counted there.
+		$public   = ! self::token();
 		$response = wp_remote_get(
-			'https://api.github.com/repos/' . self::REPO . '/contents/reallycache.php?ref=main',
+			$public
+				? 'https://raw.githubusercontent.com/' . self::REPO . '/main/reallycache.php'
+				: 'https://api.github.com/repos/' . self::REPO . '/contents/reallycache.php?ref=main',
 			[ 'timeout' => 10, 'headers' => $headers ]
 		);
 
@@ -63,7 +73,9 @@ class Updater {
 			if ( preg_match( '/^\s*Version:\s*([0-9][0-9a-z.\-]*)/mi', $body, $match ) ) {
 				$remote = [
 					'version' => $match[1],
-					'package' => 'https://api.github.com/repos/' . self::REPO . '/zipball/main',
+					'package' => $public
+						? 'https://codeload.github.com/' . self::REPO . '/zip/refs/heads/main'
+						: 'https://api.github.com/repos/' . self::REPO . '/zipball/main',
 				];
 			}
 		}
@@ -172,13 +184,53 @@ class Updater {
 		}
 	}
 
+	/**
+	 * Turns WordPress's own auto-update switch on for this plugin, once. The
+	 * switch stays in the Plugins screen, and a site that turns it off
+	 * afterwards keeps it off.
+	 */
+	public static function enable_auto_update() {
+		if ( get_site_option( 'reallycache_auto_update_set' ) ) {
+			return;
+		}
+		update_site_option( 'reallycache_auto_update_set', 1 );
+
+		$plugins  = (array) get_site_option( 'auto_update_plugins', [] );
+		$basename = plugin_basename( REALLYCACHE_FILE );
+		if ( ! in_array( $basename, $plugins, true ) ) {
+			$plugins[] = $basename;
+			update_site_option( 'auto_update_plugins', array_values( $plugins ) );
+		}
+	}
+
+	/**
+	 * WebP used to be on by default, and the saved settings carry that value.
+	 * Switched off once. A site where somebody converted the library on
+	 * purpose (only that button writes MODE_OPTION) keeps it, and one that
+	 * turns it on afterwards stays on.
+	 */
+	public static function webp_off_by_default() {
+		if ( get_option( 'reallycache_webp_default_off' ) ) {
+			return;
+		}
+		update_option( 'reallycache_webp_default_off', 1, false );
+
+		if ( false === get_option( Media\Webp::MODE_OPTION, false ) ) {
+			Config::save( [ 'webp_enabled' => false, 'webp_on_upload' => false ] );
+			Media\Webp::reset();
+		}
+	}
+
 	public static function maybe_migrate() {
+		self::enable_auto_update();
+		Setup::refresh_dropin();
+		self::webp_off_by_default();
+		Setup::heal_wp_cache();
+
 		if ( get_option( 'reallycache_version' ) === REALLYCACHE_VERSION ) {
 			return;
 		}
 		update_option( 'reallycache_version', REALLYCACHE_VERSION, false );
-
-		@copy( REALLYCACHE_DIR . '/advanced-cache.php', WP_CONTENT_DIR . '/advanced-cache.php' );
 
 		$engine = Engine::instance();
 		if ( $engine ) {

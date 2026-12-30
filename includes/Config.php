@@ -67,9 +67,9 @@ class Config {
 			// Effective fragments TTL, synced from the filterable value at
 			// WP time so the pre-WP serve path agrees with capture and GC.
 			'cart_fragments_ttl'     => 300,
-			// Delivery pack.
-			'webp_enabled'           => true,
-			'webp_on_upload'         => true,
+			// Delivery pack. WebP is off unless the site owner turns it on.
+			'webp_enabled'           => false,
+			'webp_on_upload'         => false,
 			'lcp_boost'              => true,
 			'font_display_swap'      => true,
 			// Add loading="lazy"/decoding + width/height (from the WordPress

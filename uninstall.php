@@ -38,6 +38,8 @@ delete_option( 'reallycache_webp_totals' );
 delete_option( 'reallycache_webp_mode' );
 delete_option( 'reallycache_webp_dirty' );
 delete_option( 'reallycache_warm_lock' );
+delete_site_option( 'reallycache_auto_update_set' );
+delete_option( 'reallycache_webp_default_off' );
 delete_option( 'reallycache_webp_lock' );
 delete_option( 'reallycache_worker_token' );
 delete_option( 'reallycache_datauri_pending' );

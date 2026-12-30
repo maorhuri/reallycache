@@ -14,6 +14,7 @@ class Setup {
 
 		self::set_wp_cache_constant( true );
 		BrowserCache::sync( $config );
+		Updater::enable_auto_update();
 
 		if ( ! wp_next_scheduled( 'reallycache_gc' ) ) {
 			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'reallycache_gc' );
@@ -31,6 +32,46 @@ class Setup {
 		}
 		self::set_wp_cache_constant( true );
 		Config::save( [] ); // Refreshes plugin_dir in the config file too.
+	}
+
+	/**
+	 * Keeps the installed drop-in identical to the one in this version. An old
+	 * copy used to stay in wp-content after the plugin itself was updated. A
+	 * drop-in that belongs to another cache plugin is never replaced here, and
+	 * a missing one is left to repair().
+	 */
+	public static function refresh_dropin() {
+		$source = REALLYCACHE_DIR . '/advanced-cache.php';
+		$target = WP_CONTENT_DIR . '/advanced-cache.php';
+		if ( ! is_file( $source ) || ! is_file( $target ) ) {
+			return;
+		}
+		$ours    = (string) file_get_contents( $source );
+		$current = (string) file_get_contents( $target );
+		if ( '' === $ours || $ours === $current || false === strpos( $current, 'ReallyCache' ) ) {
+			return;
+		}
+		$tmp = $target . '.' . uniqid( 'rc', true ) . '.tmp';
+		if ( strlen( $ours ) !== @file_put_contents( $tmp, $ours ) || ! @rename( $tmp, $target ) ) {
+			@unlink( $tmp );
+		}
+	}
+
+	/**
+	 * Adds WP_CACHE to wp-config.php by itself when it is missing, also from
+	 * cron, so a site where nobody opens wp-admin is not left without a
+	 * cache. The admin screens have the same check in reallycache.php.
+	 */
+	public static function heal_wp_cache() {
+		if ( defined( 'REALLYCACHE_DROPIN' ) || ( defined( 'WP_CLI' ) && WP_CLI ) || get_transient( 'reallycache_repair' ) ) {
+			return;
+		}
+		$dropin = WP_CONTENT_DIR . '/advanced-cache.php';
+		if ( is_file( $dropin ) && false === strpos( (string) file_get_contents( $dropin ), 'ReallyCache' ) ) {
+			return; // Another cache plugin is in charge.
+		}
+		set_transient( 'reallycache_repair', 1, 5 * MINUTE_IN_SECONDS );
+		self::repair();
 	}
 
 	public static function deactivate() {
@@ -79,7 +120,7 @@ class Setup {
 
 		if ( preg_match( $literal, $contents ) ) {
 			$contents = preg_replace( $literal, "define( 'WP_CACHE', {$value} );", $contents, 1 );
-		} elseif ( false !== strpos( $contents, 'WP_CACHE' ) ) {
+		} elseif ( preg_match( '/[\'"]WP_CACHE[\'"]/', $contents ) ) { // Quoted: WP_CACHE_KEY_SALT is another constant.
 			return; // Defined in a non-literal way — never touch it.
 		} else {
 			$contents = preg_replace( '/(<\?php)/', "$1\ndefine( 'WP_CACHE', {$value} );", $contents, 1 );

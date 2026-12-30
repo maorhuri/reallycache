@@ -3,7 +3,7 @@ Contributors: mvn
 Requires at least: 5.9
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.8.14
+Stable tag: 0.8.15
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Tags: cache, performance, speed, page cache
@@ -37,6 +37,13 @@ Yes, out of the box. Cart, checkout and account pages are never cached, visitors
 Use Development Mode on the ReallyCache screen — it pauses caching for an hour or a day and turns itself back on.
 
 == Changelog ==
+
+= 0.8.15 =
+* Automatic updates are switched on for ReallyCache, once, through WordPress's own switch. It can be turned off in the Plugins screen and stays off.
+* Fix: the update check no longer uses the GitHub API, whose hourly limit per IP kept many sites on one server from ever seeing an update.
+* Fix: the drop-in in wp-content is brought up to date together with the plugin, also after an automatic update, and one that belongs to another cache plugin is not replaced.
+* Fix: WP_CACHE is now added on sites whose wp-config.php contains WP_CACHE_KEY_SALT. Until now caching was never switched on there. A missing WP_CACHE is also added from the background, without anyone opening wp-admin.
+* WebP conversion is off by default, for new uploads too. Existing sites are switched off once, except those where the library was converted on purpose. It can be turned on in the settings.
 
 = 0.8.14 =
 * Fix: product pages are now refreshed when stock changes. The WooCommerce listeners waited for an event that had already fired, so they were never registered and a page could keep showing an old stock state until its cache expired.
