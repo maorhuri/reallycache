@@ -134,8 +134,11 @@ class Setup {
 			$contents = str_replace( "\n", PHP_EOL, $contents );
 		}
 
-		$tmp = $path . '.' . uniqid( 'rc', true ) . '.tmp';
-		if ( false === file_put_contents( $tmp, trim( $contents ) ) ) {
+		// The new file takes the old one's permissions before the credentials go
+		// in: a wp-config kept at 0600 must not come back readable by everyone.
+		$tmp   = $path . '.' . uniqid( 'rc', true ) . '.tmp';
+		$perms = fileperms( $path );
+		if ( false === $perms || ! touch( $tmp ) || ! chmod( $tmp, $perms & 0777 ) || false === file_put_contents( $tmp, trim( $contents ) ) ) {
 			@unlink( $tmp );
 			return;
 		}

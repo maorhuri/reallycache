@@ -3,7 +3,7 @@ Contributors: mvn
 Requires at least: 5.9
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.8.15
+Stable tag: 0.8.16
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Tags: cache, performance, speed, page cache
@@ -37,6 +37,10 @@ Yes, out of the box. Cart, checkout and account pages are never cached, visitors
 Use Development Mode on the ReallyCache screen — it pauses caching for an hour or a day and turns itself back on.
 
 == Changelog ==
+
+= 0.8.16 =
+* Fix: adding WP_CACHE to wp-config.php keeps the file's permissions. A file kept at 0600 came back at 0644.
+* Fix: when the settings folder is not writable, switching WebP off is tried again instead of being recorded as done.
 
 = 0.8.15 =
 * Automatic updates are switched on for ReallyCache, once, through WordPress's own switch. It can be turned off in the Plugins screen and stays off.

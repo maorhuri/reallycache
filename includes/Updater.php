@@ -213,12 +213,17 @@ class Updater {
 		if ( get_option( 'reallycache_webp_default_off' ) ) {
 			return;
 		}
-		update_option( 'reallycache_webp_default_off', 1, false );
 
 		if ( false === get_option( Media\Webp::MODE_OPTION, false ) ) {
+			// Settings in a file we cannot replace: try again next time instead
+			// of remembering a change that never reached the disk.
+			if ( ! is_writable( is_dir( Config::config_dir() ) ? Config::config_dir() : WP_CONTENT_DIR ) ) {
+				return;
+			}
 			Config::save( [ 'webp_enabled' => false, 'webp_on_upload' => false ] );
 			Media\Webp::reset();
 		}
+		update_option( 'reallycache_webp_default_off', 1, false );
 	}
 
 	public static function maybe_migrate() {
