@@ -24,6 +24,17 @@ class Warmer {
 	const DAILY_HOOK   = 'reallycache_daily_warm';
 	const LOCK         = 'reallycache_warm_lock';
 	const STOP_FLAG    = 'reallycache_warm_stopped';
+	const KICK_OPTION  = 'reallycache_warm_kicked';
+	const PAUSE_OPTION = 'reallycache_warm_pause';
+
+	/** Seconds between worker requests fired by content changes. */
+	const KICK_GAP = 15;
+
+	/** A page slower than this means the server has no room for warming. */
+	const SLOW_SECONDS = 8;
+
+	/** @var string[] URLs collected during this request. */
+	private static $later = [];
 
 	/**
 	 * Start a full-site warm-up. The queue never holds the whole site:
@@ -33,6 +44,7 @@ class Warmer {
 	 */
 	public static function seed_site() {
 		delete_option( self::STOP_FLAG );
+		delete_option( self::KICK_OPTION ); // A requested warm-up starts right away.
 
 		$config = Config::load();
 		$max    = max( 0, (int) ( $config['warm_max'] ?? 500 ) );
@@ -160,6 +172,26 @@ class Warmer {
 		return ! empty( $urls ) || 'done' !== $seed['phase'];
 	}
 
+	/**
+	 * Collect URLs and queue them once, when the request ends. A stock sync
+	 * that saves hundreds of products in one request then writes the queue
+	 * once and fires one worker, instead of once per product.
+	 */
+	public static function enqueue_later( array $urls ) {
+		if ( ! self::$later ) {
+			add_action( 'shutdown', [ __CLASS__, 'flush_later' ], 5 );
+		}
+		foreach ( array_filter( $urls ) as $url ) {
+			self::$later[ $url ] = $url;
+		}
+	}
+
+	public static function flush_later() {
+		$urls        = array_values( self::$later );
+		self::$later = [];
+		self::enqueue( $urls );
+	}
+
 	/** Add URLs to the queue (deduped) and make sure processing runs. */
 	public static function enqueue( array $urls ) {
 		$urls = array_values( array_unique( array_filter( $urls ) ) );
@@ -167,8 +199,13 @@ class Warmer {
 			return;
 		}
 
-		$queue = (array) get_option( self::QUEUE_OPTION, [] );
-		$queue = array_values( array_unique( array_merge( $queue, $urls ) ) );
+		$queue  = (array) get_option( self::QUEUE_OPTION, [] );
+		$before = count( $queue );
+		$queue  = array_values( array_unique( array_merge( $queue, $urls ) ) );
+		if ( count( $queue ) === $before ) {
+			self::kick(); // Everything is already waiting in the queue.
+			return;
+		}
 		update_option( self::QUEUE_OPTION, $queue, false );
 
 		$state          = self::state();
@@ -180,11 +217,28 @@ class Warmer {
 		self::kick();
 	}
 
-	/** Fire the background worker and arm the cron watchdog. */
-	public static function kick() {
+	/**
+	 * Fire the background worker and arm the cron watchdog.
+	 *
+	 * Every worker request boots WordPress and holds a PHP process, even when
+	 * it only finds that another worker is active. So nothing is sent while a
+	 * worker runs, more than once in KICK_GAP seconds, or during a pause: the
+	 * running worker and the watchdog pick the queue up anyway.
+	 *
+	 * @param bool $continue The worker re-firing itself for the next round.
+	 */
+	public static function kick( $continue = false ) {
 		if ( ! wp_next_scheduled( self::TICK_HOOK ) ) {
 			wp_schedule_single_event( time() + 60, self::TICK_HOOK );
 		}
+
+		if ( self::paused() ) {
+			return;
+		}
+		if ( ! $continue && ( self::locked() || ( time() - (int) get_option( self::KICK_OPTION ) ) < self::KICK_GAP ) ) {
+			return;
+		}
+		update_option( self::KICK_OPTION, time(), false );
 
 		wp_remote_post( rest_url( 'reallycache/v1/warm-worker' ), [
 			'blocking'  => false,
@@ -208,6 +262,32 @@ class Warmer {
 		return false;
 	}
 
+	/** True while warming waits for a struggling server to recover. */
+	private static function paused() {
+		$pause = get_option( self::PAUSE_OPTION );
+
+		return is_array( $pause ) && (int) ( $pause['until'] ?? 0 ) > time();
+	}
+
+	/**
+	 * Two bad answers in a row (an error, a 5xx or a very slow page) stop the
+	 * warm-up for 5 minutes, then 10, 20 and up to an hour while it goes on.
+	 * Visitors get the PHP processes; the queue waits.
+	 */
+	private static function note_health( $healthy ) {
+		$pause   = get_option( self::PAUSE_OPTION );
+		$strikes = is_array( $pause ) ? (int) ( $pause['strikes'] ?? 0 ) : 0;
+		if ( $healthy ) {
+			if ( $strikes ) {
+				delete_option( self::PAUSE_OPTION );
+			}
+			return;
+		}
+		$strikes++;
+		$until = $strikes < 2 ? 0 : time() + min( HOUR_IN_SECONDS, 5 * MINUTE_IN_SECONDS * ( 2 ** min( 6, $strikes - 2 ) ) );
+		update_option( self::PAUSE_OPTION, [ 'strikes' => $strikes, 'until' => $until ], false );
+	}
+
 	private static function release_lock() {
 		delete_option( self::LOCK );
 	}
@@ -228,7 +308,8 @@ class Warmer {
 		}
 
 		$started = time();
-		while ( ( time() - $started ) < 20 ) {
+		while ( ( time() - $started ) < 20 && ! self::paused() ) {
+			update_option( self::LOCK, (string) time(), false ); // Still alive.
 			if ( ! self::step( (int) apply_filters( 'reallycache_warm_batch', 3 ) ) ) {
 				break;
 			}
@@ -238,7 +319,7 @@ class Warmer {
 		self::release_lock();
 
 		if ( self::queued() > 0 ) {
-			self::kick();
+			self::kick( true );
 		}
 	}
 
@@ -268,7 +349,13 @@ class Warmer {
 
 		$config = Config::load();
 		$engine = \ReallyCache\Engine::instance();
-		foreach ( $batch as $url ) {
+		foreach ( $batch as $i => $url ) {
+			if ( self::paused() ) {
+				// Put the rest back; it is warmed when the pause ends.
+				$queue = (array) get_option( self::QUEUE_OPTION, [] );
+				update_option( self::QUEUE_OPTION, array_values( array_unique( array_merge( array_slice( $batch, $i ), $queue ) ) ), false );
+				return false;
+			}
 			$state            = self::state();
 			$state['current'] = (string) $url;
 			$state['updated'] = time();
@@ -290,7 +377,7 @@ class Warmer {
 
 	/** Called on every /state poll: keeps the queue moving no matter what. */
 	public static function maybe_pump() {
-		if ( self::queued() < 1 || self::locked() ) {
+		if ( self::queued() < 1 || self::locked() || self::paused() ) {
 			return;
 		}
 
@@ -340,12 +427,26 @@ class Warmer {
 			'headers'     => [ 'Accept-Encoding' => 'gzip', 'X-ReallyCache-Warm' => '1' ],
 			'user-agent'  => 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36 ReallyCache-Warmer',
 		];
-		wp_remote_get( $url, $args );
+		if ( ! self::fetch( $url, $args ) ) {
+			return;
+		}
 
 		if ( $mobile_too ) {
 			$args['user-agent'] = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1 ReallyCache-Warmer';
-			wp_remote_get( $url, $args );
+			self::fetch( $url, $args );
 		}
+	}
+
+	/** One warming request; reports whether the server answered normally. */
+	private static function fetch( $url, array $args ) {
+		$started  = microtime( true );
+		$response = wp_remote_get( $url, $args );
+		$healthy  = ! is_wp_error( $response )
+			&& (int) wp_remote_retrieve_response_code( $response ) < 500
+			&& ( microtime( true ) - $started ) < self::SLOW_SECONDS;
+		self::note_health( $healthy );
+
+		return $healthy;
 	}
 
 	/** @return array{done:int,total:int,queued:int,running:bool,current:string} */
@@ -422,6 +523,8 @@ class Warmer {
 		delete_option( self::LOCK );
 		delete_option( self::TOKEN_OPTION ); // Rotate the worker token.
 		delete_option( self::STOP_FLAG );
+		delete_option( self::KICK_OPTION );
+		delete_option( self::PAUSE_OPTION );
 		wp_clear_scheduled_hook( self::TICK_HOOK );
 		wp_clear_scheduled_hook( self::DAILY_HOOK );
 	}

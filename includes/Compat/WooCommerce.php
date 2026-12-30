@@ -15,6 +15,8 @@ use ReallyCache\Engine;
  */
 class WooCommerce {
 
+	const SIGNATURE = '_reallycache_signature';
+
 	private $engine;
 
 	public function __construct( Engine $engine ) {
@@ -125,11 +127,46 @@ class WooCommerce {
 		}
 	}
 
+	/**
+	 * WooCommerce fires this on every save, also when nothing changed. An
+	 * hourly ERP sync that saves the whole catalog must not clear and rebuild
+	 * hundreds of pages each time, so the product's data is compared with the
+	 * data of the previous save. An edit in wp-admin is purged in any case,
+	 * by PurgeManager.
+	 */
 	public function on_product_update( $product_id ) {
-		$this->purge_product( (int) $product_id );
+		$product_id = (int) $product_id;
+		$known      = (string) get_post_meta( $product_id, self::SIGNATURE, true );
+		$now        = $this->signature( $product_id );
+
+		if ( '' !== $now && $known === $now ) {
+			return;
+		}
+		if ( '' !== $now ) {
+			update_post_meta( $product_id, self::SIGNATURE, $now );
+		}
+
+		// The first save after installing only learns the signature: the page
+		// is cleared to be safe, and the next visitor builds it.
+		$this->purge_product( $product_id, '' !== $known );
 	}
 
-	private function purge_product( $product_id ) {
+	/** Hash of what a product page shows, without the save time and custom meta. */
+	private function signature( $product_id ) {
+		$product = wc_get_product( $product_id );
+		if ( ! $product instanceof \WC_Product ) {
+			return '';
+		}
+		$data = $product->get_data();
+		unset( $data['date_modified'], $data['meta_data'], $data['total_sales'] );
+		if ( $product->is_type( 'variable' ) ) {
+			$data['variations'] = $product->get_variation_prices();
+		}
+
+		return md5( (string) wp_json_encode( $data ) );
+	}
+
+	private function purge_product( $product_id, $warm = true ) {
 		if ( ! $product_id ) {
 			return;
 		}
@@ -142,6 +179,6 @@ class WooCommerce {
 			$urls[] = get_permalink( $shop_page );
 		}
 
-		$this->engine->purge_urls( $urls, true );
+		$this->engine->purge_urls( $urls, $warm );
 	}
 }

@@ -252,7 +252,7 @@ class Engine {
 		// Smart cache: what was just purged gets re-warmed in the background,
 		// so the next real visitor still lands on a hot page.
 		if ( $warm && $urls && ! empty( $this->config['smart_cache'] ) && function_exists( 'get_option' ) ) {
-			Warmer::enqueue( $urls );
+			Warmer::enqueue_later( $urls );
 		}
 	}
 

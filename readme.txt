@@ -3,7 +3,7 @@ Contributors: mvn
 Requires at least: 5.9
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 0.8.16
+Stable tag: 0.8.17
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 Tags: cache, performance, speed, page cache
@@ -37,6 +37,11 @@ Yes, out of the box. Cart, checkout and account pages are never cached, visitors
 Use Development Mode on the ReallyCache screen — it pauses caching for an hour or a day and turns itself back on.
 
 == Changelog ==
+
+= 0.8.17 =
+* Fix: a stock sync that saves the whole catalog could flood the site with its own warm-up requests until PHP had no free processes. Warm-up requests are now sent at most once in 15 seconds and never while a worker is running.
+* Fix: saving a product without any change no longer clears and rebuilds its page.
+* New: the warm-up pauses by itself (5 minutes, up to an hour) when the site answers with errors or very slowly, and continues when it recovers.
 
 = 0.8.16 =
 * Fix: adding WP_CACHE to wp-config.php keeps the file's permissions. A file kept at 0600 came back at 0644.
