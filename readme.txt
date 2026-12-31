@@ -41,6 +41,7 @@ Use Development Mode on the ReallyCache screen — it pauses caching for an hour
 = 0.8.17 =
 * Fix: a stock sync that saves the whole catalog could flood the site with its own warm-up requests until PHP had no free processes. Warm-up requests are now sent at most once in 15 seconds and never while a worker is running.
 * Fix: saving a product without any change no longer clears and rebuilds its page.
+* Fix: turning the Redis object cache on again starts empty. It used to bring back prices, stock and settings from the last time it was on.
 * New: the warm-up pauses by itself (5 minutes, up to an hour) when the site answers with errors or very slowly, and continues when it recovers.
 
 = 0.8.16 =

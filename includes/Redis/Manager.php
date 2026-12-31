@@ -88,9 +88,45 @@ class Manager {
 		$want = ! empty( $config['redis_object_cache'] );
 
 		if ( $want && ! self::active() && ! self::foreign() && self::available() ) {
+			// While the drop-in was off nobody updated what it had left in
+			// Redis: old prices, stock and options would come back to life.
+			// Without a clean start the object cache stays off.
+			if ( ! self::flush_site() ) {
+				return;
+			}
 			copy( REALLYCACHE_DIR . '/includes/Redis/object-cache-dropin.php', self::dropin_path() );
 		} elseif ( ! $want && self::active() ) {
 			unlink( self::dropin_path() );
+		}
+	}
+
+	/**
+	 * Delete every key of this site, without needing the drop-in to be loaded.
+	 *
+	 * @return bool True when nothing of this site is left in Redis.
+	 */
+	public static function flush_site() {
+		try {
+			$redis = self::client();
+			if ( ! $redis ) {
+				return false;
+			}
+			if ( function_exists( 'set_time_limit' ) ) {
+				@set_time_limit( 120 );
+			}
+			$prefix = self::key_prefix();
+			$cursor = null;
+			do {
+				$keys = $redis->scan( $cursor, $prefix . '*', 2000 );
+				if ( is_array( $keys ) && $keys ) {
+					$redis->unlink( $keys );
+				}
+			} while ( $cursor > 0 );
+			$redis->close();
+
+			return true;
+		} catch ( \Throwable $e ) {
+			return false;
 		}
 	}
 
